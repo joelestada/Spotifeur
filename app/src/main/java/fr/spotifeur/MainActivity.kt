@@ -34,6 +34,16 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        playFromSearch(intent)
+    }
+
+    private fun playFromSearch(intent: android.content.Intent?) {
+        if (intent?.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        fr.spotifeur.auto.VoiceSearch.play(this, intent.getStringExtra(android.app.SearchManager.QUERY), intent.extras)
+    }
+
     override fun onStart() {
         super.onStart()
         fr.spotifeur.update.checkForAppUpdate(this)
@@ -46,6 +56,7 @@ class MainActivity : ComponentActivity() {
         val model = SpotifeurModel.get(this)
         if (savedInstanceState == null) model.screenCreated()
         model.player.bindService()
+        if (savedInstanceState == null) playFromSearch(intent)
         setContent {
             val settings by model.ui.settings.collectAsStateWithLifecycle()
             val downloads by model.ui.downloadCollections.collectAsStateWithLifecycle()
