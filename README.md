@@ -63,6 +63,7 @@ are illustrations. Editable artwork is in [`design/`](design/).
 - **Search.** One search across Spotify, YouTube Music and the device's own files, for tracks, albums, artists and playlists, most relevant first, shown as each source answers, with paging. A setting shows a choice to search one source alone. Recent searches list what you opened or played; tapping one leaves it in place, and the current track is highlighted. Each playlist has its own search by title, artist or album, above its first track.
 - **Offline.** Download albums, playlists or tracks. Recently played and upcoming tracks are kept in a cache, encrypted for Spotify (512 MB to 32 GB, up to 20 tracks ahead). An offline mode cuts all network access from the app.
 - **Background playback.** Media notification, lock screen and Bluetooth controls, resume when headphones reconnect.
+- **Android Auto.** Home, library, playlists and downloads in the car with square covers, search and voice, like, shuffle, repeat and radio buttons, and a queue that keeps going with the phone locked. See [docs/ANDROID_AUTO.md](docs/ANDROID_AUTO.md).
 - **Equalizer.** Presets, custom presets, bass boost, virtualizer and loudness.
 - **Appearance.** Light, dark or system theme, dynamic colors from the album art with several palette styles and high-contrast player controls, floating or full-width navigation bar, home collage patterns, carousel style, blur on or off, smooth corners, compact lists, English or French.
 - **Cast.** Google Cast for local files.

@@ -70,7 +70,7 @@ internal class AutoLibrary(context: Context, private val scope: CoroutineScope) 
     /** The tracks and collections behind those items, by their own ID. */
     private val music = lru<String, Music>(MAX_KNOWN)
     private val searches = lru<String, Search>(MAX_SEARCHES)
-    private val subscribed = LinkedHashSet<String>()
+    private val subscriptions = LinkedHashSet<String>()
     private var rootLimit = BrowseTree.DEFAULT_ROOT_LIMIT
     private var artSize: Int? = null
     private var watching: Job? = null
@@ -186,8 +186,8 @@ internal class AutoLibrary(context: Context, private val scope: CoroutineScope) 
         catch (failure: Exception) { android.util.Log.w(QueueEngine.AUTO_TAG, "warm-up failed: ${failure.javaClass.simpleName}") }
     }
 
-    fun subscribed(parentId: String) { subscribed.add(parentId); watch() }
-    fun unsubscribed(parentId: String) { subscribed.remove(parentId) }
+    fun subscribed(parentId: String) { subscriptions.add(parentId); watch() }
+    fun unsubscribed(parentId: String) { subscriptions.remove(parentId) }
 
     /** Library changes reach the subscribed nodes, at most every 300 ms. */
     private fun watch() {
@@ -196,7 +196,7 @@ internal class AutoLibrary(context: Context, private val scope: CoroutineScope) 
             model.favorites, DownloadCenter.downloads, DownloadCenter.collections)
         watching = scope.launch {
             merge(*sources.map { it.drop(1) }.toTypedArray()).debounce(NOTIFY_DEBOUNCE_MS).collect {
-                subscribed.toList().forEach { session.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
+                subscriptions.toList().forEach { session.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
             }
         }
     }

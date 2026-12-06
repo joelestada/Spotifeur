@@ -10,7 +10,8 @@ internal data class GitHubRelease(
     val apk: ReleaseApk?,
 ) {
     companion object {
-        const val REPOSITORY = "jean-voila/Spotifeur"
+        /** Set at build time: -PupdateRepository=owner/repo for a fork. */
+        const val REPOSITORY = fr.spotifeur.BuildConfig.UPDATE_REPOSITORY
         const val LATEST_PAGE = "https://github.com/$REPOSITORY/releases/latest"
         const val API = "https://api.github.com/repos/$REPOSITORY/releases"
 

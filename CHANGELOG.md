@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- Android Auto. Spotifeur appears in the car (with Android Auto's "Unknown sources" for a sideloaded build) with Home, Library, Playlists and Downloads tabs, square covers for every item, search, voice requests and playback resumption. Tapping a track plays its playlist or album from there; Play and Shuffle play the whole collection. The playing screen has like, shuffle, repeat and radio buttons, and tracks offer add to queue, play next and like. The queue keeps growing, shuffling and following Skibidisong with the phone locked, and likes given in the car show on the phone at once. Details in docs/ANDROID_AUTO.md.
+- On the road: a longer buffer (up to 4 minutes ahead) while Android Auto is connected, a setting to preload on mobile data in Android Auto (Settings → Playback → Android Auto, on by default), and an option to show each track's source in its subtitle.
+- Builds: `-PupdateRepository=owner/repo` and `-PdisableUpdater=true` for forks; release signing from `SPOTIFEUR_KEYSTORE`; CI builds the F-Droid edition, installable next to a regular installation.
+
+### Changed
+
+- The queue lives in the playback service instead of the screens, and the app's model is shared by the screens and the service. The phone's screens behave as before.
 
 ## v1.7.1
 

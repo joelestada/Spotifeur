@@ -222,5 +222,7 @@ internal class AppUpdater private constructor(context: Context) {
 }
 
 internal fun checkForAppUpdate(context: Context, manual: Boolean = false) {
+    // Built with -PdisableUpdater=true: a fork without releases of its own.
+    if (!fr.spotifeur.BuildConfig.UPDATER_ENABLED) return
     AppUpdater.get(context).check(manual)
 }

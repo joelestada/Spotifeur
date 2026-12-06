@@ -37,9 +37,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # The Spotify engine comes from a user-supplied APKM and is never available in CI.
-      # This build compiles everything else, runs the JVM tests and lint.
+      # This build compiles everything else (instrumented tests included), runs the JVM tests and lint.
       - name: Build, test and lint
-        run: ./gradlew --no-daemon -PnativeRuntime=false :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+        run: ./gradlew --no-daemon -PnativeRuntime=false :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin
 
       # The F-Droid edition has no Spotify engine: Spotify tracks play through their YouTube Music
       # match, so this build plays complete tracks. It installs next to a regular installation.

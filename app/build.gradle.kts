@@ -28,6 +28,12 @@ android {
         buildConfigField("boolean", "FDROID", fdroid.toString())
         buildConfigField("boolean", "NATIVE_RUNTIME", nativeRuntime.toString())
         buildConfigField("boolean", "FORCE_OFFLINE", project.hasProperty("spotifeurNoInternet").toString())
+        // A fork offers its own releases, signed with its own key (-PupdateRepository=owner/repo), or none
+        // (-PdisableUpdater=true): the original repository's releases would not install over it.
+        val updateRepository = providers.gradleProperty("updateRepository").getOrElse("jean-voila/Spotifeur")
+        require(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+").matches(updateRepository)) { "updateRepository must be owner/repository" }
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
+        buildConfigField("boolean", "UPDATER_ENABLED", (providers.gradleProperty("disableUpdater").orNull != "true").toString())
     }
 
     // Release signing for builds outside F-Droid, whose own builds stay unsigned. The key is
