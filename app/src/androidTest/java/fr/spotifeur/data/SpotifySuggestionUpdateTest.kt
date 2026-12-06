@@ -2,7 +2,6 @@ package fr.spotifeur.data
 
 import android.content.Intent
 import android.util.Log
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import fr.spotifeur.MainActivity
@@ -20,7 +19,7 @@ class SpotifySuggestionUpdateTest {
         val ins = InstrumentationRegistry.getInstrumentation()
         val app = ins.targetContext
         val activity = ins.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        val model = withContext(Dispatchers.Main) { ViewModelProvider(activity)[SpotifeurModel::class.java] }
+        val model = withContext(Dispatchers.Main) { SpotifeurModel.get(activity) }
         val session = SpotifyAccount.require(app)
         var playlist: Music? = null
         try {

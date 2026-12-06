@@ -359,12 +359,6 @@ internal class ResilientLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     }
 }
 
-internal fun musicOf(item: MediaItem) = Music(item.mediaId, item.mediaMetadata.title?.toString().orEmpty(),
-    item.mediaMetadata.artist?.toString().orEmpty(), MusicKind.Track, imageUrl = item.mediaMetadata.artworkUri?.toString(),
-    durationMs = item.mediaMetadata.extras?.getInt("duration") ?: 0, artwork = item.mediaMetadata.extras?.getInt("artwork") ?: 0,
-    album = item.mediaMetadata.extras?.getString("album").orEmpty(), mediaUri = item.mediaMetadata.extras?.getString("mediaUri"),
-    quality = item.mediaMetadata.extras?.getString("quality").orEmpty())
-
 /** The queue length never expands the prefetch window beyond twenty following tracks. */
 internal fun preloadRange(current: Int, count: Int, following: Int): IntRange =
     if (current !in 0 until count) IntRange.EMPTY else current..minOf(current + following.coerceIn(0, 20), count - 1)

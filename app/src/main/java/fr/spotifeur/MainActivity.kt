@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.spotifeur.presentation.SpotifeurMain
 import fr.spotifeur.data.model.Song
 import fr.spotifeur.data.preferences.AppSettings
@@ -29,6 +28,12 @@ import fr.spotifeur.utils.AppLocales
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocales.wrap(newBase))
 
+    override fun onDestroy() {
+        // A new screen binds again; between the two, the service may stop if nothing plays.
+        if (!isChangingConfigurations) SpotifeurModel.get(this).player.unbindService()
+        super.onDestroy()
+    }
+
     override fun onStart() {
         super.onStart()
         fr.spotifeur.update.checkForAppUpdate(this)
@@ -37,8 +42,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The model is shared with the playback service; a screen keeps that service bound while it exists.
+        val model = SpotifeurModel.get(this)
+        if (savedInstanceState == null) model.screenCreated()
+        model.player.bindService()
         setContent {
-            val model: SpotifeurModel = viewModel()
             val settings by model.ui.settings.collectAsStateWithLifecycle()
             val downloads by model.ui.downloadCollections.collectAsStateWithLifecycle()
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }

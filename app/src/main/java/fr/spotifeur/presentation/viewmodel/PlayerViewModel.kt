@@ -345,7 +345,7 @@ class PlayerViewModel(val model: SpotifeurModel, private val scope: CoroutineSco
     fun playSongs(songsToPlay: List<Song>, startSong: Song, queueName: String = "") {
         val index = songsToPlay.indexOfFirst { it.id == startSong.id }.coerceAtLeast(0)
         mutableQueueName.value = queueName
-        model.play(songsToPlay.map(Song::toMusic), index)
+        model.play(songsToPlay.map(Song::toMusic), index, queueName)
     }
 
     fun playSongsShuffled(songsToPlay: List<Song>, queueName: String = "") {
@@ -364,7 +364,7 @@ class PlayerViewModel(val model: SpotifeurModel, private val scope: CoroutineSco
             return
         }
         mutableQueueName.value = queueName
-        model.play(contextSongs.map(Song::toMusic), displayIndex.coerceAtLeast(0))
+        model.play(contextSongs.map(Song::toMusic), displayIndex.coerceAtLeast(0), queueName)
     }
 
     /** Random playback of a whole entity: album, artist or playlist of the library. */

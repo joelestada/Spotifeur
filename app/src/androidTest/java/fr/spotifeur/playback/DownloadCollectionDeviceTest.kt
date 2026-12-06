@@ -3,7 +3,6 @@ package fr.spotifeur.playback
 import android.app.NotificationManager
 import android.content.Intent
 import android.util.Log
-import androidx.lifecycle.ViewModelProvider
 import fr.spotifeur.SpotifeurModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,7 +23,7 @@ class DownloadCollectionDeviceTest {
         val ins = InstrumentationRegistry.getInstrumentation()
         val app = ins.targetContext
         val activity = ins.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        val model = withContext(Dispatchers.Main) { ViewModelProvider(activity)[SpotifeurModel::class.java] }
+        val model = withContext(Dispatchers.Main) { SpotifeurModel.get(activity) }
         val session = SpotifyAccount.require(app)
         val library = SpotifyLibrary(SpotifyAccount.transport, session, SpotifyCatalog(SpotifyAccount.transport, session)).load()
         withContext(Dispatchers.Main) { DownloadCenter.start(app) }

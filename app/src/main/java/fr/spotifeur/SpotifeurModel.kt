@@ -2,8 +2,6 @@ package fr.spotifeur
 
 import android.app.Application
 import androidx.core.content.edit
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.google.protobuf.InvalidProtocolBufferException
 import fr.spotifeur.data.CatalogDetail
 import fr.spotifeur.data.CatalogStore
@@ -51,6 +49,8 @@ import fr.spotifeur.data.youtube.YouTubeFailure
 import fr.spotifeur.data.youtube.YouTubeLibrary
 import fr.spotifeur.data.youtube.youTubeVideoId
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,20 +99,32 @@ data class LibraryUi(val content: HomeLibrary? = null, val loading: Boolean = fa
 }
 data class DetailUi(val content: CatalogDetail? = null, val loading: Boolean = false, val error: String? = null)
 
-class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
-    val player = SpotifyPlayer(app, viewModelScope)
+/**
+ * The app's model, one per process. The phone's screens and the playback service share it, so the library,
+ * the favorites and the account stay the same whether music is chosen on the phone or in the car.
+ * It runs on the main thread; [get] creates it on first use.
+ */
+class SpotifeurModel private constructor(private val app: Application) {
+    /** Lives as long as the process, like the model. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Bound to the playback service only while a screen is open: see [screenCreated]. */
+    val player = SpotifyPlayer(app, scope, bind = false)
     private val pinnedStore = PinnedStore(app)
     val pins = pinnedStore.pins
     fun togglePin(item: Music) = pinnedStore.toggle(item)
     fun movePin(from: Int, to: Int) = pinnedStore.move(from, to)
-    val ui by lazy { PlayerViewModel(this, viewModelScope) }
+    private val uiHolder = lazy {
+        PlayerViewModel(this, scope).also { ui -> localPlaylistStore.playlists.value.forEach { ui.register(it.asMusic()) } }
+    }
+    /** The screens' state; created by the first screen, never by the playback service alone. */
+    val ui by uiHolder
     val localLibrary = LocalLibrary(app)
     private val mutableLocalTracks = MutableStateFlow<List<Music>>(emptyList())
     val localTracks = mutableLocalTracks.asStateFlow()
     val localPlaylistStore = LocalPlaylistStore(app)
     val listeningHistory = fr.spotifeur.data.ListeningHistoryStore(app)
     val localPlaylists = localPlaylistStore.playlists
-    fun refreshLocalTracks() { viewModelScope.launch { mutableLocalTracks.value = localLibrary.load() } }
+    fun refreshLocalTracks() { scope.launch { mutableLocalTracks.value = localLibrary.load() } }
     val pinnedStoreForBackup get() = pinnedStore
     private val preferences = app.getSharedPreferences("music_library", 0)
     private val savedIds = MutableStateFlow<Set<String>>(emptySet())
@@ -178,7 +190,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     /** A playlist without picture whose page is on the device gets its mosaic without a request. */
     private fun coverFromStoredPage(id: String) {
         if (!coverLookups.add(id)) return
-        viewModelScope.launch {
+        scope.launch {
             val detail = withContext(Dispatchers.IO) { store.loadDetail(id) } ?: return@launch
             val cover = playlistMosaic(detail.tracks) ?: return@launch
             playlistCovers[id] = cover
@@ -239,7 +251,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         preferences.edit { remove(KEY_YOUTUBE_PLAYLISTS); remove(KEY_YOUTUBE_EDITABLE) }
         mutableDetails.update { it - ids }
         // Pages read with the account (private playlists included) do not stay on the device.
-        viewModelScope.launch(Dispatchers.IO) { ids.forEach(store::removeDetail) }
+        scope.launch(Dispatchers.IO) { ids.forEach(store::removeDetail) }
     }
 
     private fun youTubeAccountLost(failure: YouTubeAuthRequired) {
@@ -250,7 +262,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     fun refreshYouTubeLibrary() {
         if (!YouTubeAccount.signedIn || !online.value || youTubeJob?.isActive == true) return
-        youTubeJob = viewModelScope.launch {
+        youTubeJob = scope.launch {
             mutableYouTubeLoading.value = true
             try {
                 val playlists = withContext(Dispatchers.IO) { YouTubeLibrary.libraryPlaylists() }
@@ -324,7 +336,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         if (!refresh && shown?.content != null && shown.error == null) return
         if (shown?.loading == true && !refresh) return
         detailJobs[item.id]?.cancel()
-        detailJobs[item.id] = viewModelScope.launch {
+        detailJobs[item.id] = scope.launch {
             var known = shown?.content
             if (known == null) known = withContext(Dispatchers.IO) { store.loadDetail(item.id) }
             mutableDetails.update { it + (item.id to DetailUi(known, loading = online.value)) }
@@ -349,7 +361,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         if (!refresh && shown?.content != null && shown.error == null) return
         if (shown?.loading == true && !refresh) return
         detailJobs[item.id]?.cancel()
-        detailJobs[item.id] = viewModelScope.launch {
+        detailJobs[item.id] = scope.launch {
             val known = shown?.content ?: withContext(Dispatchers.IO) { store.loadDetail(item.id) }
             val age = withContext(Dispatchers.IO) { store.detailAgeMs(item.id) }
             if (known != null && (!online.value || (!refresh && age < YOUTUBE_PAGE_TTL_MS))) {
@@ -466,16 +478,16 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         if (mutableGuest.value) installLibrary(emptyLibrary(), false)
-        viewModelScope.launch {
+        scope.launch {
             localPlaylistStore.playlists.collect { playlists ->
-                playlists.forEach { ui.register(it.asMusic()) }
+                if (uiHolder.isInitialized()) playlists.forEach { ui.register(it.asMusic()) }
                 val known = mutableDetails.value.keys.filter { it.startsWith(LOCAL_PLAYLIST_PREFIX) }
                 known.forEach(::installLocalPlaylist)
             }
         }
         refreshLocalTracks()
         refreshYouTubeLibrary()
-        viewModelScope.launch {
+        scope.launch {
             // One history entry each time a queue position starts playing.
             var counted: String? = null
             player.state.collect { playback ->
@@ -491,7 +503,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             var wasOnline = online.value
             online.collect { now ->
                 if (now && !wasOnline) refreshYouTubeLibrary()
@@ -503,7 +515,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
                 wasOnline = now
             }
         }
-        accountJob = viewModelScope.launch {
+        accountJob = scope.launch {
             mutableAccount.value = AccountUi(working = true, restoring = true)
             try {
                 val saved = withContext(Dispatchers.IO) {
@@ -534,7 +546,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         if (!pendingMutations.add(item.id)) return
         val saved = item.id !in savedIds.value
         changeFavorite(FavoriteChange(item, saved))
-        viewModelScope.launch {
+        scope.launch {
             try { sendFavorite(source, item, saved) } finally { pendingMutations.remove(item.id) }
         }
     }
@@ -549,7 +561,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         else savedIds.update { if (liked) it + item.id else it - item.id }
         val videoId = item.youTubeVideoId ?: return
         if (!YouTubeAccount.signedIn || !online.value) return
-        viewModelScope.launch {
+        scope.launch {
             try { withContext(Dispatchers.IO) { YouTubeLibrary.like(videoId, liked) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (auth: YouTubeAuthRequired) { youTubeAccountLost(auth) }
@@ -621,7 +633,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     private fun sendPendingFavorites() {
         val source = collections ?: return
         favoriteChanges.values.filter { it.confirmedAtMs == null }.forEach { change ->
-            if (pendingMutations.add(change.item.id)) viewModelScope.launch {
+            if (pendingMutations.add(change.item.id)) scope.launch {
                 try { sendFavorite(source, change.item, change.saved) } finally { pendingMutations.remove(change.item.id) }
             }
         }
@@ -632,7 +644,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         val source = collections ?: return
         if (!online.value && mutableLibrary.value.content != null) return
         libraryJob?.cancel()
-        libraryJob = viewModelScope.launch {
+        libraryJob = scope.launch {
             mutableLibrary.update { it.copy(loading = true, error = null) }
             val previous = mutableLibrary.value.content
             try {
@@ -652,7 +664,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     }
     private fun saveLibrary() {
         val content = mutableLibrary.value.content ?: return
-        viewModelScope.launch(Dispatchers.IO) { store.saveLibrary(content) }
+        scope.launch(Dispatchers.IO) { store.saveLibrary(content) }
     }
     /** Fetches, page by page, the metadata of liked songs this device does not have yet. */
     private suspend fun completeSavedTracks(source: SpotifyLibrary) {
@@ -676,7 +688,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     private fun keepCatalogAvailable() {
         val catalogSource = catalog ?: return
         offlineSyncJob?.cancel()
-        offlineSyncJob = viewModelScope.launch(BackgroundRequests) {
+        offlineSyncJob = scope.launch(BackgroundRequests) {
             val content = mutableLibrary.value.content ?: return@launch
             val pinned = pins.value.filter { it.id.startsWith("spotify:") && it.id != LIKED_SONGS && it.kind != MusicKind.Track }
             val items = (pinned + content.playlists + content.albums + content.artists).distinctBy(Music::id).take(MAX_BACKGROUND_PAGES)
@@ -766,7 +778,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         val source = collections ?: return
         val current = mutableLibrary.value.content ?: return
         if (mutableLibrary.value.loading || current.savedTracksLoaded >= current.savedTrackUris.size) return
-        libraryJob = viewModelScope.launch {
+        libraryJob = scope.launch {
             mutableLibrary.update { it.copy(loading = true, error = null) }
             try { installLibrary(source.loadMore(current), false) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -790,7 +802,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         if (!more && !refresh && shown?.content != null && shown.error == null) return
         if (shown?.loading == true && !refresh) return
         detailJobs[item.id]?.cancel()
-        detailJobs[item.id] = viewModelScope.launch {
+        detailJobs[item.id] = scope.launch {
             mutableDetails.update { it + (item.id to (shown ?: DetailUi()).copy(loading = true, error = null)) }
             // What the device knows is on screen at once; the service is only asked when it is old.
             var stored: CatalogDetail? = null
@@ -856,7 +868,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         val source = radio ?: return
         val keepCurrent = seed.kind == MusicKind.Track && player.state.value.track?.id == seed.id
         radioJob?.cancel()
-        radioJob = viewModelScope.launch {
+        radioJob = scope.launch {
             try {
                 val result = source.station(seed)
                 if (radio !== source) return@launch
@@ -974,7 +986,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Downloads follow the account's own right to keep music offline. */
     suspend fun offlineAllowed(): Boolean {
-        val session = SpotifyAccount.require(getApplication())
+        val session = SpotifyAccount.require(app)
         val offline = spotifyAttribute(transport, session, "offline")
         return offline == null && spotifyAttribute(transport, session, "type") == "premium" || offline == "true" || offline == "1"
     }
@@ -1003,13 +1015,13 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     }
     }
     /** Without a Spotify account, Spotify tracks play through their YouTube Music match. */
-    fun play(queue: List<Music>, index: Int = 0) {
+    fun play(queue: List<Music>, index: Int = 0, title: String = "") {
         val tracks = withLocalFiles(queue)
         val selected = tracks.getOrNull(index)
         if (selected != null && selected.isLocalTrack && selected.mediaUri == null) {
             mutableMessage.value = app.getString(fr.spotifeur.R.string.local_file_missing, selected.title); return
         }
-        player.play(tracks, index)
+        player.play(tracks, index, title)
     }
 
     /** Local file references with the device file they point to, when there is one. */
@@ -1062,7 +1074,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
      */
     private fun loadResults(query: String, debounce: Boolean) {
         val choice = discovery.value.activeSource
-        searchJob = viewModelScope.launch {
+        searchJob = scope.launch {
             if (debounce) delay(SEARCH_DEBOUNCE_MS)
             val started = android.os.SystemClock.elapsedRealtime()
             val spotify = remote.takeIf { choice == SearchSource.All || choice == SearchSource.Spotify }
@@ -1125,7 +1137,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         val spotifyToken = state.nextPage
         val youTubeToken = state.youTubeNext
         mutableDiscovery.update { it.copy(loading = true, error = null) }
-        searchJob = viewModelScope.launch {
+        searchJob = scope.launch {
             val locale = app.resources.configuration.locales.get(0) ?: Locale.getDefault()
             val spotify = async { spotifyToken?.let { token -> remote?.let { source -> runCatching { source.search(query, locale, token) } } } }
             val youTube = async(Dispatchers.IO) { youTubeToken?.let { token -> runCatching { fr.spotifeur.data.youtube.YouTubeMusic.searchMore(token) } } }
@@ -1147,7 +1159,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Without the service, search what the device holds: the library, its pins and listened tracks. */
     private fun showLocalResults(query: String, failure: String?) {
-        searchJob = viewModelScope.launch {
+        searchJob = scope.launch {
             val found = withContext(Dispatchers.Default) {
                 val content = mutableLibrary.value.content
                 val listened = fr.spotifeur.data.AudioIndex.get(app).all().map { it.track }.filter { it.title.isNotEmpty() }
@@ -1183,7 +1195,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun connect(authenticate: suspend (SpotifySession) -> Unit) {
         if (mutableAccount.value.working || remote != null) return
-        accountJob = viewModelScope.launch {
+        accountJob = scope.launch {
             mutableAccount.value = AccountUi(working = true)
             try {
                 val session = SpotifySession(app, transport, vault, deviceId)
@@ -1220,7 +1232,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun finishAccount(session: SpotifySession) {
         SpotifyAccount.attach(session)
-        viewModelScope.launch { fr.spotifeur.data.skibidisong.Skibidisong.refreshAccount(session) }
+        scope.launch { fr.spotifeur.data.skibidisong.Skibidisong.refreshAccount(session) }
         // A guest who signs in keeps the multi-service playlists; the library now comes from Spotify.
         if (mutableLibrary.value.content?.let { it.playlists.isEmpty() && it.savedTrackCount == 0 } == true) mutableLibrary.value = LibraryUi()
         catalog = SpotifyCatalog(transport, session,
@@ -1233,7 +1245,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         lyrics = SpotifyLyricsSource(transport, session)
         mutableDiscovery.update { it.copy(spotifyEnabled = true) }
         search(discovery.value.query)
-        viewModelScope.launch { openCatalog() }
+        scope.launch { openCatalog() }
     }
 
     /** The library on disk comes first. The service is asked afterwards, and only when it can add something. */
@@ -1269,7 +1281,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
             stored == null -> refreshLibrary()
             online.value && (age > LIBRARY_TTL_MS || stored.playlists.any { it.ownerUsername == null }) -> refreshLibrary()
             online.value -> collections?.let { source ->
-                libraryJob = viewModelScope.launch {
+                libraryJob = scope.launch {
                     try { withContext(BackgroundRequests) { completeSavedTracks(source) }; keepCatalogAvailable() }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (auth: SpotifyAuthRequired) { accountLost(auth) }
@@ -1312,7 +1324,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         favoriteChanges.clear(); savePendingFavorites()
         player.stop(); SpotifyAccount.clear()
         vault.clear()
-        viewModelScope.launch(Dispatchers.IO) { store.clear() }
+        scope.launch(Dispatchers.IO) { store.clear() }
         remote = null
         catalog = null; collections = null; radio = null; lyrics = null
         mutableDetails.value = emptyMap()
@@ -1333,9 +1345,14 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun clearDiagnostics() = fr.spotifeur.data.diagnostics.DiagnosticLog.clear()
 
-    override fun onCleared() {
-        spotifyPlaylists.close()
-        player.close()
+    private var screens = 0
+    /**
+     * A screen was created. The first one finds what the model read when it was created; a later one, after
+     * the previous screens were closed, reads the device files and the YouTube Music library again, as a
+     * new model did before the model was shared with the playback service.
+     */
+    fun screenCreated() {
+        if (screens++ > 0) { refreshLocalTracks(); refreshYouTubeLibrary() }
     }
     private fun readable(failure: Exception): String = when (failure) {
         is SpotifyFailure -> failure.message ?: "Spotify is unavailable. Try again."
@@ -1392,7 +1409,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         }
         if (item.id.startsWith(YTM_PLAYLIST_PREFIX)) { deleteYouTubePlaylist(item); return }
         if (item.kind != MusicKind.Playlist || item.id == LIKED_SONGS || !item.id.startsWith("spotify:playlist:")) return
-        viewModelScope.launch {
+        scope.launch {
             try {
                 spotifyPlaylists.unfollow(item.id)
                 mutableLibrary.value.content?.let { content ->
@@ -1432,7 +1449,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
         if (current != null && current.source.id == source.id && current.target == target && current.state.value.created == null) return
         current?.cancel()
         val conversion = fr.spotifeur.data.PlaylistConversion(
-            scope = viewModelScope, source = source, target = target,
+            scope = scope, source = source, target = target,
             loadTracks = { tracksOf(source) },
             search = conversionSearch(target),
             // A device file can stay in a Spotify playlist as Spotify's own local file reference.
@@ -1485,7 +1502,7 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     private fun deleteYouTubePlaylist(item: Music) {
         if (!YouTubeAccount.signedIn) return
         val owned = youTubePlaylistOwned(item)
-        viewModelScope.launch {
+        scope.launch {
             try {
                 withContext(Dispatchers.IO) { if (owned) YouTubeLibrary.delete(item.id) else YouTubeLibrary.removeFromLibrary(item.id) }
                 installYouTubePlaylists(mutableYouTubePlaylists.value.filterNot { it.id == item.id })
@@ -1551,6 +1568,11 @@ class SpotifeurModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        @Volatile private var instance: SpotifeurModel? = null
+        /** The process's model. Call it on the main thread. */
+        fun get(context: android.content.Context): SpotifeurModel =
+            instance ?: synchronized(this) { instance ?: SpotifeurModel(context.applicationContext as Application).also { instance = it } }
+
         const val LIKED_SONGS = "spotify:collection:tracks"
         private const val YOUTUBE_PAGE_TTL_MS = 24L * 60 * 60 * 1000
         private const val SEARCH_DEBOUNCE_MS = 250L

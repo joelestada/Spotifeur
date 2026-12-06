@@ -18,18 +18,21 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import fr.spotifeur.MainActivity
 import fr.spotifeur.data.preferences.SettingsStore
 import fr.spotifeur.data.SpotifyHlsDataSource
+import fr.spotifeur.data.SpotifyAccount
+import fr.spotifeur.data.skibidisong.Skibidisong
 
 @UnstableApi
-class SpotifeurPlaybackService : MediaSessionService() {
-    private var mediaSession: MediaSession? = null
+class SpotifeurPlaybackService : MediaLibraryService() {
+    private var mediaSession: MediaLibrarySession? = null
+    private var engine: QueueEngine? = null
     private var source: SpotifyHlsDataSource.Factory? = null
     private var nativeAudio: NativeAudioProvider? = null
     private var behavior: PlaybackBehavior? = null
@@ -39,6 +42,13 @@ class SpotifeurPlaybackService : MediaSessionService() {
     private val effectsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate + kotlinx.coroutines.SupervisorJob())
     override fun onCreate() {
         super.onCreate()
+        // A cold start (Android Auto, a media button) comes before any screen: the saved Spotify session
+        // decides where Spotify tracks are read from, so it is restored before the queue resolves them.
+        effectsScope.launch {
+            try { SpotifyAccount.restore(this@SpotifeurPlaybackService)?.let { Skibidisong.refreshAccount(it) } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) { android.util.Log.w(QueueEngine.AUTO_TAG, "Spotify session not restored: ${failure.javaClass.simpleName}") }
+        }
         val audio = if (BuildConfig.NATIVE_RUNTIME) NativeAudioProvider(this).also { nativeAudio = it; currentNativeAudio = it } else null
         val http = SpotifyHlsDataSource.Factory(this, nativeAudio = audio != null).also { source = it }
         // Betamax's audio provider (h9v.b in the supplied APK) explicitly selects L3.
@@ -107,14 +117,37 @@ class SpotifeurPlaybackService : MediaSessionService() {
             SettingsStore.get(this@SpotifeurPlaybackService).settings.map { it.audioNormalization }.distinctUntilChanged()
                 .collect { updateNormalization(player) }
         }
+        engine = QueueEngine(this, player, effectsScope).also { QueueEngine.publish(it) }
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        mediaSession = MediaSession.Builder(this, player).setSessionActivity(intent)
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-                    if (controller.packageName == packageName || controller.isTrusted) super.onConnect(session, controller)
-                    else MediaSession.ConnectionResult.reject()
-            }).build()
+        mediaSession = MediaLibrarySession.Builder(this, player, SessionCallback()).setSessionActivity(intent).build()
+    }
+
+    /** Who may control playback, and what Android Auto is told about it. */
+    private inner class SessionCallback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val car = session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
+            val allowed = controller.packageName == packageName || controller.isTrusted || car ||
+                session.isMediaNotificationController(controller) ||
+                (BuildConfig.DEBUG && controller.packageName == MEDIA_CONTROLLER_TEST)
+            if (!allowed) return MediaSession.ConnectionResult.reject()
+            if (car) {
+                CarMode.connected(controller)
+                android.util.Log.i(QueueEngine.AUTO_TAG, "Android Auto connected")
+            }
+            // The queue shuffles itself (see QueueEngine): Media3's own shuffle mode stays off.
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .remove(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE).build())
+                .build()
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+                CarMode.disconnected(controller)
+                android.util.Log.i(QueueEngine.AUTO_TAG, "Android Auto disconnected")
+            }
+        }
     }
     private fun updateNormalization(player: androidx.media3.common.Player) {
         val sink = normalizingSink ?: return
@@ -125,13 +158,18 @@ class SpotifeurPlaybackService : MediaSessionService() {
         if (factor != sink.factor) android.util.Log.i("SpotifeurAudio", "normalization enabled=$enabled gain=${gain?.let { "%.1f".format(it) }}dB volume=${"%.2f".format(factor)}")
         sink.factor = factor
     }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The car keeps using the service when the phone's screens are closed.
+        if (CarMode.active.value) return
         val keepPlaying = SettingsStore.get(this).settings.value.keepPlayingInBackground
         if (!keepPlaying) mediaSession?.player?.pause()
         if (!keepPlaying || mediaSession?.player?.playWhenReady != true) stopSelf()
     }
     override fun onDestroy() {
+        QueueEngine.publish(null)
+        engine?.close(); engine = null
+        CarMode.reset()
         behavior?.close(); behavior = null
         preloader?.close(); preloader = null
         recovery?.close(); recovery = null
@@ -156,6 +194,8 @@ class SpotifeurPlaybackService : MediaSessionService() {
             return YouTubeChain(recent, kept)
         }
         private const val NEXT_TRACK_PRELOAD_US = 30_000_000L
+        /** Google's Media Controller Test app, accepted by debug builds to inspect the session. */
+        private const val MEDIA_CONTROLLER_TEST = "com.example.android.mediacontroller"
         /** Instrumented tests only. */
         @Volatile internal var currentNativeAudio: NativeAudioProvider? = null
     }
