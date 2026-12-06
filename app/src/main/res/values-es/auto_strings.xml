@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spanish covers Android Auto and its settings only; the rest of the app falls back to English. -->
+<resources>
+    <string name="auto_tab_home">Inicio</string>
+    <string name="auto_tab_library">Biblioteca</string>
+    <string name="auto_tab_playlists">Playlists</string>
+    <string name="auto_tab_downloads">Descargas</string>
+    <string name="auto_liked">Canciones que te gustan</string>
+    <string name="auto_pinned">Fijados</string>
+    <string name="auto_recent">Escuchado recientemente</string>
+    <string name="auto_group_spotify">Spotify</string>
+    <string name="auto_group_multi">Multiservicio</string>
+    <string name="auto_group_youtube">YouTube Music</string>
+    <string name="auto_albums">Álbumes</string>
+    <string name="auto_artists">Artistas</string>
+    <string name="auto_device_files">Archivos del teléfono</string>
+    <string name="auto_collections">Colecciones</string>
+    <string name="auto_tracks">Canciones</string>
+    <string name="auto_play">Reproducir</string>
+    <string name="auto_shuffle">Aleatorio</string>
+    <string name="auto_popular">Populares</string>
+    <string name="auto_releases">Lanzamientos</string>
+    <string name="auto_search_songs">Canciones</string>
+    <string name="auto_search_artists">Artistas</string>
+    <string name="auto_search_albums">Álbumes</string>
+    <string name="auto_search_playlists">Playlists</string>
+    <string name="auto_sign_in">Inicia sesión en Spotifeur en el teléfono o continúa sin cuenta.</string>
+    <string name="auto_open_phone">Abrir Spotifeur en el teléfono</string>
+    <string name="auto_offline">No disponible sin conexión</string>
+    <string name="auto_unavailable">No se ha podido cargar este contenido</string>
+    <string name="auto_nothing_found">No se ha encontrado nada</string>
+    <string name="auto_like">Me gusta</string>
+    <string name="auto_unlike">Quitar me gusta</string>
+    <string name="auto_shuffle_on">Aleatorio activado</string>
+    <string name="auto_shuffle_off">Aleatorio desactivado</string>
+    <string name="auto_repeat_off">Repetición desactivada</string>
+    <string name="auto_repeat_all">Repetir todo</string>
+    <string name="auto_repeat_one">Repetir una</string>
+    <string name="auto_radio">Iniciar radio</string>
+    <string name="auto_add_to_queue">Añadir a la cola</string>
+    <string name="auto_play_next">Reproducir a continuación</string>
+    <string name="auto_source_spotify">Spotify</string>
+    <string name="auto_source_youtube">YouTube Music</string>
+    <string name="auto_source_phone">Teléfono</string>
+    <string name="settings_auto_title">Android Auto</string>
+    <string name="settings_auto_preload">Precargar también con datos móviles</string>
+    <string name="settings_auto_preload_desc">En Android Auto, los siguientes temas se preparan aunque la precarga con datos móviles esté desactivada, con la calidad elegida para datos móviles.</string>
+    <string name="settings_auto_source">Mostrar la fuente en los subtítulos</string>
+    <string name="settings_auto_source_desc">Spotify, YouTube Music o Teléfono, después del artista.</string>
+    <string name="auto_track_one">1 canción</string>
+    <string name="auto_track_count">%1$d canciones</string>
+    <string name="auto_error_network">Se ha perdido la conexión</string>
+    <string name="auto_error_offline">No disponible sin conexión</string>
+    <string name="auto_error_track">No se puede reproducir este tema</string>
+    <string name="auto_resume">Reanudar</string>
+</resources>

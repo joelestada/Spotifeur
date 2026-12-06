@@ -43,7 +43,9 @@ internal fun mediaItem(track: Music, queued: Boolean = false, revision: Int = 0)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.subtitle)
             .setAlbumTitle(track.album.takeIf(String::isNotEmpty))
             .setDurationMs(track.durationMs.takeIf { it > 0 }?.toLong())
-            .setArtworkUri(image?.let(Uri::parse))
+            // Android Auto only reads content addresses: the artwork provider serves the cover, square.
+            // The original address stays in the extras for the phone's screens (see musicOf).
+            .setArtworkUri(fr.spotifeur.auto.ArtworkUris.of(image) ?: image?.let(Uri::parse))
             .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setExtras(Bundle().apply {
                 putInt("duration", track.durationMs); putInt("artwork", track.artwork)

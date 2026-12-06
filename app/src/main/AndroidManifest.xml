@@ -34,6 +34,10 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
+        <!-- Covers for Android Auto, which reads content addresses only. Read only; see ArtworkProvider. -->
+        <provider android:name=".auto.ArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="true" />
         <!-- Android Auto lists media apps by their MediaBrowserService; Media3 serves it through MediaLibraryService. -->
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
         <service android:name=".playback.SpotifeurPlaybackService"

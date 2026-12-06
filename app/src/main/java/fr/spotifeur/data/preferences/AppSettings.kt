@@ -67,6 +67,10 @@ data class AppSettings(
     val showSearchSources: Boolean = false,
     /** On a restricted Spotify account, Spotify tracks play their YouTube Music recording. */
     val skibidisong: Boolean = true,
+    /** In Android Auto, the next tracks are preloaded on mobile data even when [preloadOnMobile] is off. */
+    val autoPreloadOnMobile: Boolean = true,
+    /** In Android Auto, track subtitles end with where the track plays from (Spotify, YouTube Music, phone). */
+    val autoShowSource: Boolean = false,
 ) {
     fun actions(page: DetailPage): List<ActionSlot> =
         DetailActions.decode(page, if (page == DetailPage.ALBUM) albumActions else playlistActions)
@@ -92,6 +96,7 @@ data class AppSettings(
         .put("downloadQuality", downloadQuality).put("audioNormalization", audioNormalization)
         .put("showPlayerMenuButton", showPlayerMenuButton).put("miniPlayerSwipe", miniPlayerSwipe)
         .put("showSearchSources", showSearchSources).put("skibidisong", skibidisong)
+        .put("autoPreloadOnMobile", autoPreloadOnMobile).put("autoShowSource", autoShowSource)
 
     companion object {
         const val THEME_SYSTEM = "system"
@@ -156,6 +161,8 @@ data class AppSettings(
                     .takeIf { it in setOf(MINI_SWIPE_TRACKS, MINI_SWIPE_DISMISS, MINI_SWIPE_OFF) } ?: d.miniPlayerSwipe,
                 showSearchSources = json.optBoolean("showSearchSources", d.showSearchSources),
                 skibidisong = json.optBoolean("skibidisong", d.skibidisong),
+                autoPreloadOnMobile = json.optBoolean("autoPreloadOnMobile", d.autoPreloadOnMobile),
+                autoShowSource = json.optBoolean("autoShowSource", d.autoShowSource),
             )
         }
     }

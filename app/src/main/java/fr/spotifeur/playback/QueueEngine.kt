@@ -87,6 +87,7 @@ internal class QueueEngine(context: Context, private val player: Player, private
     /** A context handed to a controller's setMediaItems, until the player shows its window. */
     private var prepared: Prepared? = null
     private var pendingLoad: Job? = null
+    private var pendingExtension: List<Music> = emptyList()
     private var saveTicker: Job? = null
     private val jobs = mutableListOf<Job>()
     private val accountListener: AutoCloseable
@@ -251,6 +252,7 @@ internal class QueueEngine(context: Context, private val player: Player, private
         val items = shown.map { mediaItem(it) }.toMutableList().apply { addAll(first + 1, queued.map { mediaItem(it, queued = true) }) }
         val pending = Prepared(items.map { it.mediaId }, before, after, mutableContext.value)
         prepared = pending
+        pendingExtension = emptyList()
         before = earlier; after = later
         setContext(context)
         requested(tracks[start].id)
@@ -258,7 +260,7 @@ internal class QueueEngine(context: Context, private val player: Player, private
             delay(PREPARED_TIMEOUT_MS)
             if (prepared !== pending) return@launch
             // The controller never applied it: the window in the player keeps its own context.
-            prepared = null; before = pending.before; after = pending.after; setContext(pending.context)
+            prepared = null; pendingExtension = emptyList(); before = pending.before; after = pending.after; setContext(pending.context)
             update()
         }
         return MediaSession.MediaItemsWithStartPosition(items, first, positionMs)
@@ -267,7 +269,11 @@ internal class QueueEngine(context: Context, private val player: Player, private
     private fun settlePrepared() {
         val pending = prepared ?: return
         if (player.mediaItemCount != pending.ids.size) return
-        if (QueueWindow.settles((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }, pending.ids)) prepared = null
+        if (!QueueWindow.settles((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }, pending.ids)) return
+        prepared = null
+        val extension = pendingExtension
+        pendingExtension = emptyList()
+        if (extension.isNotEmpty()) scope.launch { extendContext(extension) }
     }
 
     /** The tracks the user queued, waiting right after the current one. */
@@ -310,6 +316,18 @@ internal class QueueEngine(context: Context, private val player: Player, private
         replaceAroundCurrent(emptyList(), if (ShuffleMemory.enabled) following.shuffled() else following, userQueue())
         context?.let(::setContext)
         queueChanged = true
+        update()
+    }
+
+    /** Adds [tracks] at the end of the context (a radio after an artist's popular tracks), leaving out those already in it. */
+    fun extendContext(tracks: List<Music>) {
+        // Held until the window handed to a controller reaches the player.
+        if (prepared != null) { pendingExtension = pendingExtension + tracks; return }
+        if (player.mediaItemCount == 0) return
+        val known = HashSet<String>().apply { (before + queue + after).forEach { add(it.id) } }
+        val added = tracks.filter { it.isPlayableTrack() && known.add(it.id) }
+        if (added.isEmpty()) return
+        after = after + added
         update()
     }
 

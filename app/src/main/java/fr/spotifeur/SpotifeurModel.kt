@@ -905,7 +905,8 @@ class SpotifeurModel private constructor(private val app: Application) {
         return listOfNotNull(found.album) + found.artists
     }
     /** Menu actions read the stored page first, so they work the same without network. */
-    private suspend fun detailForActions(item: Music): CatalogDetail? {
+    /** A page as the actions need it: shown, stored, then read. Also used by Android Auto. */
+    internal suspend fun detailForActions(item: Music): CatalogDetail? {
         mutableDetails.value[item.id]?.content?.let { return it }
         withContext(Dispatchers.IO) { store.loadDetail(item.id) }?.let { return it }
         val fetched = when {
@@ -1068,6 +1069,45 @@ class SpotifeurModel private constructor(private val app: Application) {
     }
 
     /** Device files whose title, artists or album hold every word of [query]. */
+    /**
+     * Every source of a search at once, ranked as on the search screen, without touching its state.
+     * [onSource] receives the merge each time a source answers; the full merge is returned. Used by
+     * Android Auto, whose results must not replace what the phone's search shows.
+     */
+    internal suspend fun searchEverywhere(query: String, onSource: (List<Music>) -> Unit = {}): List<Music> = kotlinx.coroutines.coroutineScope {
+        val spotify = remote
+        val locale = app.resources.configuration.locales.get(0) ?: Locale.getDefault()
+        val device = matchingDeviceFiles(query)
+        var spotifyItems: List<Music>? = null
+        var youTubeMixed: List<Music>? = null
+        var youTubeSongs: List<Music>? = null
+        fun merge(): List<Music> = fr.spotifeur.data.SearchRanking.merge(query, listOfNotNull(
+            spotifyItems?.let { fr.spotifeur.data.SearchRanking.Source(it, 1.0) },
+            fr.spotifeur.data.SearchRanking.Source((youTubeMixed.orEmpty() + youTubeSongs.orEmpty()).distinctBy(Music::id), if (spotify != null) 0.97 else 1.0),
+            fr.spotifeur.data.SearchRanking.Source(device, 1.02, deduplicated = false),
+        ))
+        // Each source writes on the main thread, so the merges never overlap.
+        fun <T> source(read: suspend () -> T, keep: (T) -> Unit) = launch {
+            try { keep(read()); onSource(merge()) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
+        if (online.value) {
+            if (spotify != null) source({ spotify.search(query, locale, null) }) { spotifyItems = it.items }
+            source({ withContext(Dispatchers.IO) { fr.spotifeur.data.youtube.YouTubePages.searchAll(query) } }) { youTubeMixed = it }
+            source({ withContext(Dispatchers.IO) { fr.spotifeur.data.youtube.YouTubeMusic.searchSongsPage(query) } }) { youTubeSongs = it.tracks }
+        }
+        if (device.isNotEmpty()) onSource(merge())
+        coroutineContext[Job]?.children?.forEach { it.join() }
+        merge()
+    }
+
+    /** The radio of [seed] (a track or an artist), or null without a Spotify account or when it fails. */
+    internal suspend fun radioTracks(seed: Music): List<Music>? {
+        val source = radio ?: return null
+        return try { source.station(seed).tracks } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+    }
+
     private fun matchingDeviceFiles(query: String): List<Music> =
         mutableLocalTracks.value.filter { fr.spotifeur.utils.matchesWords(query, it.title, it.subtitle, it.album) }.take(MAX_LOCAL_RESULTS)
 

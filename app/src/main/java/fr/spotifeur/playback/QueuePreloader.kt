@@ -29,6 +29,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -68,6 +69,8 @@ internal class QueuePreloader(
         connectionListener = NetworkMonitor.onConnectionsInvalidated {
             scope.launch { job?.cancel(); job = null; schedule() }
         }
+        // Connecting Android Auto may allow preloading on mobile data: look at the queue again.
+        scope.launch { CarMode.active.drop(1).collect { if (it) schedule() } }
         // Resume incomplete listens after a process restart too.
         scope.launch {
             val interrupted = withContext(Dispatchers.IO) {
@@ -168,7 +171,7 @@ internal class QueuePreloader(
                 for ((position, track) in targets.withIndex()) {
                     ensureActive()
                     if (!NetworkMonitor.online.value) break
-                    if (position > 0 && !s.preloadOnMobile && connectivity.isActiveNetworkMetered) break
+                    if (position > 0 && !mobileAllowed(s) && connectivity.isActiveNetworkMetered) break
                     try {
                         val size = withContext(Dispatchers.IO) {
                             index.describe(track, played = false)
@@ -195,11 +198,15 @@ internal class QueuePreloader(
         }
     }
 
+    /** Mobile data may be used: as set for the phone, or in Android Auto with its own setting. */
+    private fun mobileAllowed(s: fr.spotifeur.data.preferences.AppSettings): Boolean =
+        s.preloadOnMobile || (CarMode.active.value && s.autoPreloadOnMobile)
+
     /** The next YouTube Music tracks of the queue, read ahead into the recent cache. */
     private suspend fun fillYouTube(items: List<MediaItem>, s: fr.spotifeur.data.preferences.AppSettings) {
         val sources = youtubeSources ?: return
         for (item in items) {
-            if (!NetworkMonitor.online.value || (!s.preloadOnMobile && connectivity.isActiveNetworkMetered)) return
+            if (!NetworkMonitor.online.value || (!mobileAllowed(s) && connectivity.isActiveNetworkMetered)) return
             val uri = item.localConfiguration?.uri ?: continue
             val available = withContext(Dispatchers.IO) { AudioCache.isAvailableOffline(app, item.mediaId) }
             if (available) continue
@@ -347,6 +354,8 @@ internal class ResilientLoadPolicy : DefaultLoadErrorHandlingPolicy() {
             .filterIsInstance<fr.spotifeur.data.youtube.YouTubeFailure>().firstOrNull()
         if (youtube != null && youtube.status in PERMANENT_YOUTUBE_FAILURES) return C.TIME_UNSET
         val base = super.getRetryDelayMsFor(loadErrorInfo)
+        if (CarMode.active.value) android.util.Log.i(QueueEngine.AUTO_TAG,
+            "load retry #${loadErrorInfo.errorCount} (${loadErrorInfo.exception.javaClass.simpleName})")
         return if (base == C.TIME_UNSET) base else minOf(base, MAX_RETRY_DELAY_MS)
     }
     override fun getMinimumLoadableRetryCount(dataType: Int): Int = if (NetworkMonitor.online.value) ONLINE_RETRIES else OFFLINE_RETRIES

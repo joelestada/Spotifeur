@@ -33,6 +33,10 @@ import fr.spotifeur.data.skibidisong.Skibidisong
 class SpotifeurPlaybackService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
     private var engine: QueueEngine? = null
+    private var library: fr.spotifeur.auto.AutoLibrary? = null
+    /** Android Auto controllers, which get the playing screen's buttons and localized errors. */
+    private val carControllers = LinkedHashSet<MediaSession.ControllerInfo>()
+    private var carButtons: List<androidx.media3.session.CommandButton> = emptyList()
     private var source: SpotifyHlsDataSource.Factory? = null
     private var nativeAudio: NativeAudioProvider? = null
     private var behavior: PlaybackBehavior? = null
@@ -42,6 +46,8 @@ class SpotifeurPlaybackService : MediaLibraryService() {
     private val effectsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate + kotlinx.coroutines.SupervisorJob())
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
+            .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
         // A cold start (Android Auto, a media button) comes before any screen: the saved Spotify session
         // decides where Spotify tracks are read from, so it is restored before the queue resolves them.
         effectsScope.launch {
@@ -99,7 +105,8 @@ class SpotifeurPlaybackService : MediaLibraryService() {
             }, ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this)),
                 ProgressiveMediaSource.Factory(youtube.kept).setLoadErrorHandlingPolicy(ResilientLoadPolicy())))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
+            .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(RoadLoadControl()).build()
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(NEXT_TRACK_PRELOAD_US)
         player.addAnalyticsListener(PlaybackDiagnostics)
         preloader = QueuePreloader(this, player, http, recentAudio, effectsScope, audio, youtube.recent).also { it.start() }
@@ -113,6 +120,24 @@ class SpotifeurPlaybackService : MediaLibraryService() {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = updateNormalization(player)
             override fun onPlaybackStateChanged(playbackState: Int) = updateNormalization(player)
         })
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                // The car shows the next covers at once: they are read ahead.
+                if (!CarMode.active.value) return
+                val next = player.currentMediaItemIndex + 1
+                (next until minOf(next + 2, player.mediaItemCount)).forEach { index ->
+                    fr.spotifeur.auto.ArtworkCache.prefetch(this@SpotifeurPlaybackService, player.getMediaItemAt(index).mediaMetadata.artworkUri)
+                }
+            }
+            override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) = reportErrorToCar(error)
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // A stall: playback waits for data in the middle of a track.
+                if (CarMode.active.value && playbackState == androidx.media3.common.Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 0) {
+                    stalls++
+                    android.util.Log.i(QueueEngine.AUTO_TAG, "buffer stall #$stalls at ${player.currentPosition} ms")
+                }
+            }
+        })
         effectsScope.launch {
             SettingsStore.get(this@SpotifeurPlaybackService).settings.map { it.audioNormalization }.distinctUntilChanged()
                 .collect { updateNormalization(player) }
@@ -120,7 +145,49 @@ class SpotifeurPlaybackService : MediaLibraryService() {
         engine = QueueEngine(this, player, effectsScope).also { QueueEngine.publish(it) }
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        mediaSession = MediaLibrarySession.Builder(this, player, SessionCallback()).setSessionActivity(intent).build()
+        val auto = fr.spotifeur.auto.AutoLibrary(this, effectsScope)
+        library = auto
+        mediaSession = MediaLibrarySession.Builder(this, player, SessionCallback()).setSessionActivity(intent)
+            // Covers come through the artwork provider; at most 1024 pixels are decoded.
+            .setBitmapLoader(androidx.media3.session.CacheBitmapLoader(
+                androidx.media3.datasource.DataSourceBitmapLoader.Builder(this).setMaximumOutputDimension(1024).build()))
+            .setCommandButtonsForMediaItems(fr.spotifeur.auto.AutoCommands.itemButtons(this))
+            .build().also(auto::attach)
+        auto.watchButtons { liked, shuffle, repeat, radio ->
+            carButtons = fr.spotifeur.auto.AutoCommands.playingButtons(this, liked, shuffle, repeat, radio)
+            val session = mediaSession ?: return@watchButtons
+            carControllers.forEach { session.setMediaButtonPreferences(it, carButtons) }
+        }
+    }
+
+    private var stalls = 0
+
+    /** Android Auto shows player errors as they are: a short message in the car's language instead. */
+    private fun reportErrorToCar(error: androidx.media3.common.PlaybackException?) {
+        val session = mediaSession ?: return
+        val message = error?.let {
+            getString(when {
+                !fr.spotifeur.data.NetworkMonitor.online.value -> fr.spotifeur.R.string.auto_error_offline
+                it.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    it.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    it.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT -> fr.spotifeur.R.string.auto_error_network
+                else -> fr.spotifeur.R.string.auto_error_track
+            })
+        }
+        carControllers.forEach { controller ->
+            session.setPlaybackException(controller, if (error == null || message == null) null
+                else androidx.media3.common.PlaybackException(message, error.cause, error.errorCode))
+        }
+    }
+
+    /** What Android Auto will ask for first is made ready as soon as it connects. */
+    private fun warmUpForCar() {
+        effectsScope.launch {
+            try { SpotifyAccount.restore(this@SpotifeurPlaybackService) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+            library?.warmUp()
+        }
     }
 
     /** Who may control playback, and what Android Auto is told about it. */
@@ -132,22 +199,74 @@ class SpotifeurPlaybackService : MediaLibraryService() {
                 (BuildConfig.DEBUG && controller.packageName == MEDIA_CONTROLLER_TEST)
             if (!allowed) return MediaSession.ConnectionResult.reject()
             if (car) {
+                val first = !CarMode.active.value
                 CarMode.connected(controller)
+                carControllers.add(controller)
                 android.util.Log.i(QueueEngine.AUTO_TAG, "Android Auto connected")
+                if (first) warmUpForCar()
             }
             // The queue shuffles itself (see QueueEngine): Media3's own shuffle mode stays off.
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                     .remove(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE).build())
+                .setAvailableSessionCommands(fr.spotifeur.auto.AutoCommands.sessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))
+                .apply { if (car) setMediaButtonPreferences(carButtons) }
                 .build()
         }
 
         override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
-            if (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+            if (carControllers.remove(controller) || session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
                 CarMode.disconnected(controller)
                 android.util.Log.i(QueueEngine.AUTO_TAG, "Android Auto disconnected")
             }
         }
+
+        private val browse get() = checkNotNull(library)
+
+        override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
+            browse.root(browser, params)
+
+        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String) = browse.item(mediaId)
+
+        override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String,
+            page: Int, pageSize: Int, params: LibraryParams?) = browse.children(browser, parentId, page, pageSize, params)
+
+        override fun onSubscribe(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, params: LibraryParams?):
+            com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<Void>> {
+            browse.subscribed(parentId)
+            return super.onSubscribe(session, browser, parentId, params)
+        }
+
+        override fun onUnsubscribe(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String):
+            com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<Void>> {
+            browse.unsubscribed(parentId)
+            return super.onUnsubscribe(session, browser, parentId)
+        }
+
+        override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?) =
+            browse.search(browser, query, params)
+
+        override fun onGetSearchResult(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String,
+            page: Int, pageSize: Int, params: LibraryParams?) = browse.searchResult(browser, query, page, pageSize, params)
+
+        override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<androidx.media3.common.MediaItem>,
+            startIndex: Int, startPositionMs: Long): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+            // Items that already say where their audio is (a controller in this process) play as given.
+            if (mediaItems.isNotEmpty() && mediaItems.all { it.localConfiguration != null }) super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            else browse.setMediaItems(mediaItems, startIndex)
+
+        override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<androidx.media3.common.MediaItem>):
+            com.google.common.util.concurrent.ListenableFuture<MutableList<androidx.media3.common.MediaItem>> =
+            if (mediaItems.all { it.localConfiguration != null }) super.onAddMediaItems(mediaSession, controller, mediaItems)
+            else com.google.common.util.concurrent.Futures.transform(browse.addMediaItems(mediaItems), { it.toMutableList() },
+                com.google.common.util.concurrent.MoreExecutors.directExecutor())
+
+        override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean) =
+            browse.resumption(isForPlayback)
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+            customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle) = browse.customCommand(customCommand, args)
     }
     private fun updateNormalization(player: androidx.media3.common.Player) {
         val sink = normalizingSink ?: return
@@ -167,6 +286,7 @@ class SpotifeurPlaybackService : MediaLibraryService() {
         if (!keepPlaying || mediaSession?.player?.playWhenReady != true) stopSelf()
     }
     override fun onDestroy() {
+        carControllers.clear()
         QueueEngine.publish(null)
         engine?.close(); engine = null
         CarMode.reset()

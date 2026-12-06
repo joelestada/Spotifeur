@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- values-es translates the Android Auto strings only: a deliberate partial locale. -->
+    <issue id="MissingTranslation">
+        <ignore regexp="not translated in &quot;es&quot;" />
+    </issue>
+</lint>
