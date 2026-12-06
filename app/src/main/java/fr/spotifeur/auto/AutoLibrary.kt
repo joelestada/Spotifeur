@@ -605,6 +605,8 @@ internal class AutoLibrary(context: Context, private val scope: CoroutineScope) 
 
     /** The playing screen's buttons for the car's controllers, following likes, shuffle and repeat. */
     fun watchButtons(onChange: (liked: Boolean?, shuffle: Boolean, repeat: Int, radio: Boolean) -> Unit): Job = scope.launch {
+        // Only a car shows them: the model is not read for a service started by the phone alone.
+        fr.spotifeur.playback.CarMode.active.first { it }
         val engine = QueueEngine.current.first { it != null } ?: return@launch
         kotlinx.coroutines.flow.combine(engine.state, model.favorites) { state, favorites ->
             val track = state.track

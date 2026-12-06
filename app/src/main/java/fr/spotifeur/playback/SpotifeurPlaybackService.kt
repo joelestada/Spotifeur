@@ -200,8 +200,8 @@ class SpotifeurPlaybackService : MediaLibraryService() {
             if (!allowed) return MediaSession.ConnectionResult.reject()
             if (car) {
                 val first = !CarMode.active.value
-                CarMode.connected(controller)
                 carControllers.add(controller)
+                CarMode.connected(controller)
                 android.util.Log.i(QueueEngine.AUTO_TAG, "Android Auto connected")
                 if (first) warmUpForCar()
             }
@@ -213,6 +213,10 @@ class SpotifeurPlaybackService : MediaLibraryService() {
                     MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS))
                 .apply { if (car) setMediaButtonPreferences(carButtons) }
                 .build()
+        }
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (controller in carControllers && carButtons.isNotEmpty()) session.setMediaButtonPreferences(controller, carButtons)
         }
 
         override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
