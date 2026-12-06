@@ -41,6 +41,28 @@ jobs:
       - name: Build, test and lint
         run: ./gradlew --no-daemon -PnativeRuntime=false :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
+      # The F-Droid edition has no Spotify engine: Spotify tracks play through their YouTube Music
+      # match, so this build plays complete tracks. It installs next to a regular installation.
+      # With the SPOTIFEUR_KEYSTORE_BASE64 and SPOTIFEUR_KEYSTORE_PASSWORD secrets it is signed with
+      # that key; otherwise with the runner's debug key, which changes at every run.
+      - name: Build the F-Droid edition (release)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SPOTIFEUR_KEYSTORE_BASE64 }}
+          SPOTIFEUR_KEYSTORE_PASSWORD: ${{ secrets.SPOTIFEUR_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export SPOTIFEUR_KEYSTORE="$RUNNER_TEMP/release.jks"
+          fi
+          ./gradlew --no-daemon -Pfdroid=true -PdebugSignedRelease=true -PspotifeurTestApplicationId=fr.spotifeur.auto :app:assembleRelease
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload the F-Droid edition
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotifeur-fdroid-release
+          path: app/build/outputs/apk/release/*.apk
+
       - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v4

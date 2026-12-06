@@ -30,6 +30,26 @@ android {
         buildConfigField("boolean", "FORCE_OFFLINE", project.hasProperty("spotifeurNoInternet").toString())
     }
 
+    // Release signing for builds outside F-Droid, whose own builds stay unsigned. The key is
+    // never in the repository: CI decodes it from a secret, a local build points at a file.
+    val releaseKeystore = providers.environmentVariable("SPOTIFEUR_KEYSTORE").orNull?.takeIf { file(it).isFile }
+    signingConfigs {
+        if (releaseKeystore != null) create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = providers.environmentVariable("SPOTIFEUR_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("SPOTIFEUR_KEY_ALIAS").getOrElse("spotifeur")
+            keyPassword = providers.environmentVariable("SPOTIFEUR_KEYSTORE_PASSWORD").get()
+        }
+    }
+    buildTypes.getByName("release") {
+        signingConfig = when {
+            releaseKeystore != null -> signingConfigs.getByName("release")
+            // An installable release without a configured key, for test devices only.
+            providers.gradleProperty("debugSignedRelease").orNull == "true" -> signingConfigs.getByName("debug")
+            else -> null
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -94,6 +114,8 @@ dependencies {
     implementation("androidx.media3:media3-database:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
+    // Media session callbacks return ListenableFuture; coroutines build them without blocking.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     androidTestImplementation("androidx.test:runner:1.7.0")
