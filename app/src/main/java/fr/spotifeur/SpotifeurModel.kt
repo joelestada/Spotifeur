@@ -107,6 +107,9 @@ data class DetailUi(val content: CatalogDetail? = null, val loading: Boolean = f
 class SpotifeurModel private constructor(private val app: Application) {
     /** Lives as long as the process, like the model. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** The application, as AndroidViewModel gave it before the model was shared. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Application> getApplication(): T = app as T
     /** Bound to the playback service only while a screen is open: see [screenCreated]. */
     val player = SpotifyPlayer(app, scope, bind = false)
     private val pinnedStore = PinnedStore(app)
